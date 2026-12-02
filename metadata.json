@@ -1,0 +1,6 @@
+{
+  "name": "Keycloak Observability Lab",
+  "description": "An interactive 3D infrastructure and monitoring learning laboratory for Keycloak, Prometheus, Grafana, JVM memory, garbage collection, database connection pools, and cluster health.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,1559 @@
+# Keycloak Monitoring – Complete Metrics KT (Step-by-Step)
+
+Indha KT-la namma just metrics definition mattum padikka poradhilla.
+
+Oru production environment-la Keycloak run aagudhu-nu imagine pannuvom. Prometheus metrics collect pannudhu, Grafana dashboard-la display aagudhu.
+
+Namma objective:
+
+- Metric enna measure pannudhu?
+- Adhu epdi work aagudhu?
+- Andha metric increase / decrease aana enna meaning?
+- Adhu application performance-ai epdi affect pannum?
+- Production-la problem vandha epdi troubleshoot pannanum?
+- PromQL query enna calculate pannudhu?
+
+**First, Keycloak architecture understand pannuvom. Appuram each metric deep-ah pogalam.**
+
+# STEP 1 – Keycloak Architecture Understand Pannuvom
+
+Keycloak  is an Identity and Access Management (IAM) platform.
+
+Simple-ah sollanumna, namma application-ku authentication and authorization provide pannura service.
+
+Example:
+
+Namma Cloud Management Platform-la:
+
+- B2B customers login pannuvanga.
+- B2C customers login pannuvanga.
+- Admin login pannuvanga.
+- Resellers login pannuvanga.
+- Different roles and permissions irukkum.
+
+Indha authentication process-ai Keycloak manage pannum.
+
+### Login request flow
+
+text
+
+```text
+       CUSTOMER
+           |
+           v
+      CLOUD PORTAL
+           |
+           v
+       KEYCLOAK
+           |
+     +-----+------+
+     |            |
+     v            v
+ Authentication  Database
+     |            |
+     |         User Details
+     |         Roles
+     |         Credentials
+     |            |
+     +-----+------+
+           |
+           v
+      TOKEN GENERATION
+           |
+           v
+       CLOUD PORTAL
+```
+
+Ippo imagine pannunga:
+
+- 10,000 users login panna try panranga.
+- Keycloak authentication requests process pannudhu.
+- Database-la user details fetch pannudhu.
+- Token generate pannudhu.
+- Multiple Keycloak pods cluster-la run aagudhu.
+
+Indha time-la performance issue enga varudhu-nu identify panna dhaan metrics use panrom.
+
+# STEP 2 – Metrics Categories Understand Pannuvom
+
+Neenga share panna metrics-ai 6 categories-ah divide pannalaam.
+
+| Category | Metrics | What it monitors |
+| --- | --- | --- |
+| Availability | `up` | Keycloak running-ah? |
+| HTTP Performance | Request count, latency, 5xx | API performance |
+| JVM Memory | `jvm_memory_used_bytes` | Heap consumption |
+| Garbage Collection | GC pause, GC overhead | Memory cleanup overhead |
+| Database Pool | Agroal metrics | DB connection health |
+| Cluster & Cache | Cluster size, cache metrics | Distributed Keycloak health |
+
+Ippo ovvonna deep-ah paapom.
+
+---
+
+# STEP 3 – Availability Metric
+
+### Metric: `up`
+
+PromQL:
+
+promql
+
+```promql
+up{job="keycloak"}
+```
+
+## 3.1 `up` na enna?
+
+Prometheus oru monitoring system.
+
+Adhu regular interval-la Keycloak metrics endpoint-ai contact pannum.
+
+Example:
+
+text
+
+```text
+Prometheus
+    |
+    | HTTP GET /metrics
+    |
+    v
+Keycloak
+    |
+    v
+Metrics Response
+```
+
+Prometheus scrape successful-ah irundha:
+
+text
+
+```text
+up = 1
+```
+
+Scrape fail aana:
+
+text
+
+```text
+up = 0
+```
+
+## 3.2 Practical example
+
+Suppose 3 Keycloak pods irukku.
+
+| Instance | up |
+| --- | --- |
+| keycloak-1 | 1 |
+| keycloak-2 | 1 |
+| keycloak-3 | 0 |
+
+Meaning:
+
+- Pod 1 accessible.
+- Pod 2 accessible.
+- Pod 3 metrics endpoint accessible illa.
+
+Total availability:
+
+2 out of 3 instances are scrapeable.
+
+## 3.3 `up = 0` aana enna check pannanum?
+
+1. Kubernetes pod running-ah?
+2. Container restart aagudha?
+3. Keycloak process healthy-ah?
+4. Metrics endpoint accessible-ah?
+5. Prometheus network connectivity irukka?
+6. Authentication / scrape configuration correct-ah?
+
+**Important:** `up = 1` na Keycloak fully healthy-nu guarantee illa.
+
+Metrics endpoint respond pannudhu-ngradha dhaan indicate pannum. Login functionality correct-ah work aagudha-nu separate-ah monitor pannanum.
+
+---
+
+# STEP 4 – HTTP Request Volume
+
+### Metric: `http_server_requests_seconds_count`
+
+Idhu romba important metric.
+
+## 4.1 Enna measure pannudhu?
+
+Keycloak HTTP server evlo requests receive pannirukku-nu count pannum.
+
+Example:
+
+text
+
+```text
+10:00 AM → 100 requests
+10:01 AM → 500 requests
+10:02 AM → 900 requests
+10:03 AM → 1500 requests
+```
+
+Idhu cumulative counter.
+
+Meaning, application start aana time-lendhu total requests count increase aagitte irukkum.
+
+## 4.2 Why do we monitor it?
+
+Imagine normal-ah:
+
+text
+
+```text
+Average traffic = 1000 requests/min
+```
+
+Suddenly:
+
+text
+
+```text
+Current traffic = 50 requests/min
+```
+
+Enna nadandhirukkalam?
+
+- Customer traffic drop.
+- Keycloak service unavailable.
+- Load balancer issue.
+- Network issue.
+- Application integration failure.
+
+Adhanala request volume monitor panrom.
+
+## 4.3 PromQL
+
+promql
+
+```promql
+sum(
+  rate(
+    http_server_requests_seconds_count{
+      job="keycloak"
+    }[5m]
+  )
+)
+```
+
+### Indha query epdi work aagudhu?
+
+**Step 1:**
+
+promql
+
+```promql
+http_server_requests_seconds_count
+```
+
+Total HTTP requests counter.
+
+**Step 2:**
+
+promql
+
+```promql
+rate(...[5m])
+```
+
+Last 5 minutes-la average requests per second calculate pannum.
+
+**Step 3:**
+
+promql
+
+```promql
+sum(...)
+```
+
+Ella Keycloak instances-oda request rate-ai aggregate pannum.
+
+Example:
+
+text
+
+```text
+Keycloak Pod 1 = 100 req/sec
+Keycloak Pod 2 = 150 req/sec
+Keycloak Pod 3 = 200 req/sec
+
+Total = 450 req/sec
+```
+
+### Production scenario
+
+Normal traffic:
+
+450 requests/sec.
+
+Suddenly:
+
+20 requests/sec.
+
+Idhu traffic anomaly.
+
+But immediate-ah Keycloak failure-nu conclude panna koodadhu. Actual customer traffic decrease aagirukkalam.
+
+---
+
+# STEP 5 – HTTP Request Latency
+
+### Metric: `http_server_requests_seconds_bucket`
+
+Ippo request count therinjiduchu.
+
+But request fast-ah process aagudha, slow-ah process aagudha?
+
+Adha measure pannuradhu latency.
+
+## 5.1 Latency na enna?
+
+Customer login button click panrar.
+
+text
+
+```text
+Customer clicks Login
+         |
+         v
+Keycloak receives request
+         |
+         v
+Validates credentials
+         |
+         v
+Checks database
+         |
+         v
+Generates token
+         |
+         v
+Returns response
+```
+
+Total time taken = Request Latency.
+
+Example:
+
+| Request | Response time |
+| --- | --- |
+| Request 1 | 100 ms |
+| Request 2 | 150 ms |
+| Request 3 | 200 ms |
+| Request 4 | 500 ms |
+| Request 5 | 2000 ms |
+
+Ippo average latency calculate pannina 590 ms.
+
+Aana average mattum paatha actual performance problem miss aagalam.
+
+Adhanala Percentile use panrom.
+
+## 5.2 P95 Latency na enna?
+
+P95 = 95th Percentile.
+
+100 requests irukku-nu imagine pannunga.
+
+95 requests 500 ms-kulla complete aagudhu.
+
+Remaining 5 requests 500 ms-ku mela edukkudhu.
+
+Appo:
+
+text
+
+```text
+P95 = 500 ms
+```
+
+Meaning:
+
+95% requests 500 ms or less-la complete aagudhu.
+
+Remaining 5% requests 500 ms-ku mela edukkudhu.
+
+Similarly:
+
+- P50 = Median latency.
+- P90 = 90% requests finish aagura latency.
+- P95 = 95% requests finish aagura latency.
+- P99 = 99% requests finish aagura latency.
+
+**Production-la P95 and P99 romba useful.**
+
+Because slow requests-ai identify panna help pannum.
+
+## 5.3 PromQL
+
+promql
+
+```promql
+histogram_quantile(
+  0.95,
+  sum by (le) (
+    rate(
+      http_server_requests_seconds_bucket{
+        job="keycloak"
+      }[5m]
+    )
+  )
+)
+```
+
+Indha query-la:
+
+- `0.95` → P95 calculate pannum.
+- `rate()` → Last 5 minutes request distribution.
+- `sum by (le)` → Histogram buckets aggregate pannum.
+- `histogram_quantile()` → P95 latency estimate pannum.
+
+Output usually seconds-la irukkum.
+
+Example:
+
+text
+
+```text
+P95 = 0.8
+```
+
+Meaning:
+
+P95 latency = 0.8 seconds = 800 ms.
+
+### Practical troubleshooting
+
+Suppose:
+
+text
+
+```text
+Normal P95 = 200 ms
+Current P95 = 2500 ms
+```
+
+Customer login slow aagum.
+
+Check:
+
+1. Keycloak CPU usage.
+2. JVM GC pause.
+3. Database query latency.
+4. Database connection pool.
+5. Network latency.
+6. External identity provider latency, if configured.
+
+**Important:** P95 increase aana Keycloak problem mattum dhaan reason-nu solla mudiyadhu. Downstream database or network problem-um irukkalam.
+
+---
+
+# STEP 6 – HTTP 5xx Error Rate
+
+### Metric: `http_server_requests_seconds_count`
+
+Same request counter metric-ai use panrom.
+
+But indha time server errors mattum filter panrom.
+
+## 6.1 HTTP 5xx na enna?
+
+HTTP status codes:
+
+| Code | Meaning |
+| --- | --- |
+| 200 | Success |
+| 400 | Bad Request |
+| 401 | Unauthorized |
+| 403 | Forbidden |
+| 404 | Not Found |
+| 429 | Too Many Requests |
+| 500 | Internal Server Error |
+| 502 | Bad Gateway |
+| 503 | Service Unavailable |
+| 504 | Gateway Timeout |
+
+5xx na server-side error category.
+
+Example:
+
+Customer login request send panrar.
+
+Keycloak database connect panna mudiyala.
+
+Appo request fail aagalam.
+
+## 6.2 PromQL
+
+promql
+
+```promql
+sum(
+  rate(
+    http_server_requests_seconds_count{
+      job="keycloak",
+      outcome="SERVER_ERROR"
+    }[5m]
+  )
+)
+```
+
+Idhu last 5 minutes-la average server-error requests per second calculate pannum.
+
+Example:
+
+text
+
+```text
+Total requests = 1000/sec
+5xx errors     = 50/sec
+```
+
+Error rate:
+
+text
+
+```text
+(50 / 1000) * 100
+
+= 5%
+```
+
+5% server error rate na investigate pannanum.
+
+### Troubleshooting
+
+- Keycloak application logs check pannunga.
+- Database connectivity check pannunga.
+- DB connection pool saturation check pannunga.
+- CPU and memory check pannunga.
+- Cluster communication check pannunga.
+
+**Important:** 5xx error metric mattum use panna complete failure picture kidaikkadhu.
+
+401, 403, 429 errors-um separately monitor pannanum.
+
+---
+
+# STEP 7 – JVM Memory Usage
+
+### Metric: `jvm_memory_used_bytes`
+
+Ippo namma JVM memory concept-ku varuvom.
+
+Keycloak Java-based application.
+
+Java application execute aagumbodhu JVM memory use pannum.
+
+JVM memory-la Heap and Non-Heap important.
+
+## 7.1 Heap Memory na enna?
+
+Java application objects store pannura memory area dhaan Heap.
+
+Example:
+
+java
+
+```java
+User user = new User();
+
+Session session = new Session();
+
+Token token = new Token();
+```
+
+Indha objects heap memory-la allocate aagum.
+
+Keycloak-la:
+
+- User session objects.
+- Authentication objects.
+- Token-related objects.
+- Cache objects.
+- Temporary application objects.
+
+Ivanga heap memory use pannalam.
+
+## 7.2 Practical example
+
+Suppose:
+
+text
+
+```text
+JVM Maximum Heap = 4 GB
+
+Current Heap Used = 3.2 GB
+```
+
+Heap utilization:
+
+text
+
+```text
+(3.2 / 4) * 100
+
+= 80%
+```
+
+Ippo 80% heap consumed.
+
+Idhu immediate problem illa.
+
+But sustained-ah 90% reach aana investigate pannanum.
+
+Possible reasons:
+
+- More concurrent user sessions.
+- Large cache.
+- High object allocation.
+- Memory leak.
+- GC unable to reclaim enough memory.
+
+## 7.3 PromQL
+
+promql
+
+```promql
+sum(
+  jvm_memory_used_bytes{
+    job="keycloak",
+    area="heap"
+  }
+)
+/
+sum(
+  jvm_memory_max_bytes{
+    job="keycloak",
+    area="heap"
+  }
+) * 100
+```
+
+### Query explanation
+
+**Numerator:**
+
+promql
+
+```promql
+sum(jvm_memory_used_bytes)
+```
+
+Total heap memory currently used.
+
+**Denominator:**
+
+promql
+
+```promql
+sum(jvm_memory_max_bytes)
+```
+
+Total configured maximum heap capacity across matching instances.
+
+**Multiply by 100:**
+
+Percentage calculate pannum.
+
+Example:
+
+text
+
+```text
+Used Heap = 8 GB
+Max Heap  = 10 GB
+
+Heap Utilization = 80%
+```
+
+### Important production point
+
+Multiple Keycloak pods irukkumbodhu total heap usage / total heap maximum calculate pannina overall percentage kidaikkum.
+
+But individual pod memory problem hide aagalam.
+
+For example:
+
+| Pod | Heap utilization |
+| --- | --- |
+| Pod 1 | 40% |
+| Pod 2 | 45% |
+| Pod 3 | 95% |
+
+Aggregate utilization around 60% dhaan irukkalam.
+
+Aana Pod 3 danger zone-la irukku.
+
+Adhanala individual pod-level monitoring-um mandatory.
+
+---
+
+# STEP 8 – GC Pause Time
+
+### Metric: `jvm_gc_pause_seconds_sum`
+
+Idhu namma previous GC Pressure discussion-oda direct connection.
+
+## 8.1 GC Pause na enna?
+
+Keycloak Java application continuously objects create pannum.
+
+Example:
+
+text
+
+```text
+Authentication Request
+       |
+       v
+Create User Objects
+       |
+       v
+Create Session Objects
+       |
+       v
+Create Token Objects
+       |
+       v
+Objects become unused
+       |
+       v
+Garbage Collector
+       |
+       v
+Reclaim Memory
+```
+
+GC work pannumbodhu, certain GC phases-la application threads pause aagalam.
+
+Indha pause duration application latency-ai affect pannalam.
+
+## 8.2 Practical example
+
+Suppose:
+
+text
+
+```text
+GC Pause = 200 ms
+```
+
+GC pause nadakkura time-la affected application threads execution stop aagalam.
+
+Customer login request process aaguradhula delay varalam.
+
+But every GC operation-um full application-ai pause pannum-nu artham illa. GC algorithm and collector type depend pannum.
+
+## 8.3 Metric meaning
+
+`jvm_gc_pause_seconds_sum` is a cumulative counter.
+
+Example:
+
+text
+
+```text
+10:00 AM = 10 seconds
+10:01 AM = 15 seconds
+10:02 AM = 23 seconds
+```
+
+Indha metric-la 1 minute interval increase:
+
+text
+
+```text
+23 - 15 = 8 seconds
+```
+
+Meaning: Andha interval-la total recorded GC pause duration 8 seconds.
+
+## 8.4 PromQL
+
+promql
+
+```promql
+sum(
+  rate(
+    jvm_gc_pause_seconds_sum{
+      job="keycloak"
+    }[5m]
+  )
+)
+```
+
+Idhu average GC pause seconds accumulated per second calculate pannum.
+
+Example:
+
+text
+
+```text
+Output = 0.02
+```
+
+Meaning:
+
+Average-ah per second 0.02 seconds of GC pause time accumulate aagudhu.
+
+Percentage interpretation:
+
+text
+
+```text
+0.02 * 100 = 2%
+```
+
+Approximately 2% of wall-clock time GC pause duration-ah accumulate aagudhu, assuming same set of instances and wall-clock interval.
+
+### Troubleshooting
+
+GC pause increase aana:
+
+1. Heap usage check pannunga.
+2. GC frequency check pannunga.
+3. Object allocation rate check pannunga.
+4. GC logs inspect pannunga.
+5. JVM heap sizing verify pannunga.
+6. Memory leak possibility investigate pannunga.
+
+**Important:** `jvm_gc_pause_seconds_sum` alone GC pause count or average pause duration solladhu.
+
+Average pause duration calculate panna:
+
+promql
+
+```promql
+sum(
+  rate(jvm_gc_pause_seconds_sum{
+    job="keycloak"
+  }[5m])
+)
+/
+sum(
+  rate(jvm_gc_pause_seconds_count{
+    job="keycloak"
+  }[5m])
+)
+```
+
+Idhu average GC pause duration estimate pannum.
+
+---
+
+# STEP 9 – GC Overhead
+
+### Metric: `jvm_gc_overhead`
+
+GC Pause Time and GC Overhead rendu different concepts.
+
+Idha clear-ah understand pannunga.
+
+**GC Pause Time:**
+
+GC operations nala application threads evlo time pause aagudhu?
+
+**GC Overhead:**
+
+GC work-ku application evlo CPU/time resources spend pannudhu?
+
+Example:
+
+text
+
+```text
+Total available execution time = 100 seconds
+
+GC activity = 15 seconds
+
+Application work = 85 seconds
+```
+
+Conceptually GC overhead = 15%.
+
+But exact definition metric exporter implementation-ai depend pannum.
+
+### Practical example
+
+Suppose:
+
+text
+
+```text
+GC Overhead = 15%
+```
+
+Meaning, configured metric definition-padi GC activity significant resources consume pannudhu.
+
+Potential problems:
+
+- High object allocation.
+- Insufficient heap.
+- Memory leak.
+- Inefficient caching.
+- Wrong JVM configuration.
+
+### When should we worry?
+
+Example alert threshold:
+
+text
+
+```text
+GC Overhead > 10%
+For 5 minutes
+```
+
+Idhu oru starting investigation threshold mattum. Universal industry standard illa.
+
+**One technical caution:** `jvm_gc_overhead` ella Keycloak versions / exporters-layum standard metric illa. Exporter documentation and `/metrics` output-la verify pannanum.
+
+---
+
+# STEP 10 – Database Connection Pool
+
+### Metrics:
+
+- `agroal_active_count`
+- `agroal_available_count`
+
+Ippo Keycloak application database-oda epdi communicate pannudhu-nu paapom.
+
+## 10.1 Database Connection Pool na enna?
+
+Keycloak database-la user details, sessions-related data, realm configurations etc. store pannum.
+
+Every request varumbodhum pudhu database connection create pannina performance slow aagum.
+
+Adhanala Connection Pool use panrom.
+
+Connection Pool na already ready-ah irukkura database connections collection.
+
+Example:
+
+text
+
+```text
+          KEYCLOAK
+              |
+              v
+        CONNECTION POOL
+              |
+     +--------+--------+
+     |        |        |
+   Conn 1   Conn 2   Conn 3
+     |        |        |
+     +--------+--------+
+              |
+              v
+          DATABASE
+```
+
+Keycloak-ku database connection thevai pattal pool-la irundhu available connection eduthukkum.
+
+Work complete aana connection-ai release pannum.
+
+## 10.2 Active Connection
+
+Metric:
+
+text
+
+```text
+agroal_active_count
+```
+
+Meaning:
+
+Currently database operations-ku use aagittu irukkura connections count.
+
+Example:
+
+text
+
+```text
+Maximum Pool Size = 100
+
+Active Connections = 80
+```
+
+80 connections currently in use.
+
+Possible reasons:
+
+- High concurrent requests.
+- Long-running transactions.
+- Slow database queries.
+- Connection leak.
+
+## 10.3 Available Connection
+
+Metric:
+
+text
+
+```text
+agroal_available_count
+```
+
+Meaning:
+
+Pool-la currently free-ah irukkura database connections.
+
+Example:
+
+text
+
+```text
+Maximum Pool Size = 100
+
+Active Connections    = 80
+Available Connections = 20
+```
+
+20 connections free-ah irukku.
+
+## 10.4 Connection Pool Utilization
+
+PromQL:
+
+promql
+
+```promql
+sum(
+  agroal_active_count{
+    job="keycloak"
+  }
+)
+/
+(
+  sum(
+    agroal_active_count{
+      job="keycloak"
+    }
+  )
+  +
+  sum(
+    agroal_available_count{
+      job="keycloak"
+    }
+  )
+) * 100
+```
+
+Example:
+
+text
+
+```text
+Active    = 80
+Available = 20
+
+Utilization = 80%
+```
+
+## 10.5 Practical production problem
+
+Imagine:
+
+text
+
+```text
+Maximum Pool = 100
+Active       = 100
+Available    = 0
+```
+
+Ippo new request database connection kekkudhu.
+
+But available connection illa.
+
+Enna nadakkum?
+
+Request connection-kaga wait pannum.
+
+Result:
+
+- Request latency increase.
+- Authentication slow.
+- Requests timeout aagalam.
+- Eventually 5xx errors increase aagalam.
+
+### Troubleshooting
+
+1. Active connections check pannunga.
+2. Available connections check pannunga.
+3. Awaiting connections metric irundha adhaiyum check pannunga.
+4. Database slow queries inspect pannunga.
+5. Long-running transactions identify pannunga.
+6. DB CPU and I/O check pannunga.
+7. Connection pool configuration verify pannunga.
+
+**Important:** Pool size increase pannina problem solve aagidum-nu artham illa.
+
+Database itself 100 concurrent connections handle panna mudiyala-na pool size increase pannuradhu DB-ai innum overload pannalam.
+
+---
+
+# STEP 11 – Cluster Size
+
+### Metric: `vendor_cluster_size`
+
+Ippo distributed Keycloak architecture understand pannuvom.
+
+Suppose production-la 3 Keycloak instances run aagudhu.
+
+text
+
+```text
+          LOAD BALANCER
+                 |
+       +---------+---------+
+       |         |         |
+       v         v         v
+    KC Pod 1  KC Pod 2  KC Pod 3
+       |         |         |
+       +---------+---------+
+                 |
+          SHARED DATABASE
+```
+
+Indha 3 instances-um cluster members-ah work pannum.
+
+## 11.1 Cluster Size na enna?
+
+Cluster-la currently evlo nodes/members participate pannudhu-nu indicate pannum.
+
+Expected:
+
+text
+
+```text
+Cluster Size = 3
+```
+
+Actual:
+
+text
+
+```text
+Cluster Size = 2
+```
+
+Meaning:
+
+Expected 3 members-la 2 members mattum report aagudhu.
+
+Possible reasons:
+
+- Pod crash.
+- Network partition.
+- Cluster discovery failure.
+- Node restart.
+- Cluster communication issue.
+
+## 11.2 Why is it important?
+
+Imagine 3 Keycloak instances irukku.
+
+One node disappear aagiduchu.
+
+Remaining nodes-ku traffic adhigama pogalam.
+
+Result:
+
+- CPU increase.
+- Request latency increase.
+- Reduced capacity.
+- Possible session/cache synchronization problems.
+
+## 11.3 Troubleshooting
+
+1. Kubernetes pod status check pannunga.
+2. Pod restart count check pannunga.
+3. Keycloak logs inspect pannunga.
+4. Cluster discovery configuration verify pannunga.
+5. Network connectivity check pannunga.
+6. Infinispan/JGroups-related errors investigate pannunga.
+
+**Important:** `vendor_cluster_size` generic standard metric illa. Exact metric name and meaning Keycloak version, vendor distribution and exporter-ai depend pannum.
+
+---
+
+# STEP 12 – Cache Performance
+
+### Metric family:
+
+`vendor_cache_manager_default_*`
+
+Keycloak-la cache romba important.
+
+## 12.1 Cache na enna?
+
+Imagine every login request-kum Keycloak database-la user details fetch pannudhu.
+
+text
+
+```text
+Login Request
+     |
+     v
+Keycloak
+     |
+     v
+Database Query
+     |
+     v
+User Details
+```
+
+Same user repeated-ah login pannumbodhu database-la repeated query execute aagalam.
+
+Cache use pannina frequently accessed data memory-la store pannalaam.
+
+text
+
+```text
+Login Request
+     |
+     v
+Keycloak
+     |
+     v
+    CACHE
+     |
+  +--+---+
+  |      |
+ HIT    MISS
+  |      |
+  v      v
+Data   Database
+  |      |
+  |      v
+  |    Cache Update
+  |      |
+  +------+
+     |
+     v
+  Response
+```
+
+## 12.2 Cache Hit
+
+Required data cache-la already irukku.
+
+Database query avoid pannalaam.
+
+Example:
+
+text
+
+```text
+Cache Hit = 90%
+```
+
+Meaning: 100 cache lookup operations-la approximately 90 operations cache hit aagudhu.
+
+## 12.3 Cache Miss
+
+Required data cache-la illa.
+
+Database-la fetch pannanum.
+
+Example:
+
+text
+
+```text
+Cache Miss = 30%
+```
+
+Cache miss high aana database load increase aagalam.
+
+But cache miss automatically problem illa. Workload and cache type depend pannum.
+
+## 12.4 Why monitor cache?
+
+Suppose:
+
+- Cache hit rate decrease aagudhu.
+- Database query count increase aagudhu.
+- Database CPU increase aagudhu.
+- HTTP latency increase aagudhu.
+
+Indha combination cache degradation-ai indicate pannalam.
+
+### Troubleshooting
+
+1. Cache hit/miss metrics inspect pannunga.
+2. Cache eviction count check pannunga.
+3. Cache size inspect pannunga.
+4. Database query volume compare pannunga.
+5. Keycloak cache configuration inspect pannunga.
+6. Cluster cache synchronization investigate pannunga.
+
+Note: `vendor_cache_manager_default_*` exact metric family standard illa. Actual Keycloak metrics-la cache names and available statistics vary aagum.
+
+---
+
+# STEP 13 – All Metrics-ai Combine Panni Production Troubleshooting
+
+Ippo individual metrics ellame understand pannitom.
+
+But real-world monitoring-la individual metric mattum paaka maatom.
+
+Multiple metrics correlate panni root cause identify pannuvom.
+
+### Scenario 1: Keycloak Login Slow
+
+Grafana dashboard:
+
+text
+
+```text
+HTTP P95 Latency       = 3 seconds
+JVM Heap Usage         = 90%
+GC Overhead            = 15%
+GC Pause               = High
+CPU Usage              = 85%
+```
+
+**Possible root cause:**
+
+Memory pressure and excessive GC activity.
+
+Investigation:
+
+1. Heap usage history check.
+2. GC logs inspect.
+3. Object allocation rate check.
+4. Memory leak possibility investigate.
+5. JVM configuration review.
+
+### Scenario 2: Database Connection Exhaustion
+
+text
+
+```text
+HTTP P95 Latency       = 2 seconds
+DB Active Connections  = 100
+DB Available           = 0
+DB Awaiting             = 30
+JVM Heap Usage         = 50%
+GC Overhead            = Normal
+```
+
+**Possible root cause:**
+
+Database connection pool saturation.
+
+Investigation:
+
+1. Slow SQL queries identify pannunga.
+2. Long-running transactions inspect pannunga.
+3. Database CPU and I/O check pannunga.
+4. Connection pool configuration review pannunga.
+
+### Scenario 3: One Keycloak Node Failure
+
+text
+
+```text
+Expected Cluster Size = 3
+Actual Cluster Size   = 2
+
+Pod 1 = Running
+Pod 2 = Running
+Pod 3 = CrashLoopBackOff
+```
+
+**Possible root cause:**
+
+Third Keycloak instance failure.
+
+Investigation:
+
+1. Pod logs.
+2. Restart reason.
+3. Memory limits.
+4. Liveness/readiness probes.
+5. Cluster connectivity.
+
+---
+
+# STEP 14 – Production Alert Thresholds
+
+Starting point-ah indha alert thresholds use pannalaam.
+
+| Metric | Suggested condition | Priority |
+| --- | --- | --- |
+| `up` | 0 for 1 minute | Critical |
+| HTTP P95 | \> 1 second for 5 min | Warning |
+| HTTP 5xx rate | \> 2% for 5 min | Critical |
+| JVM Heap | \> 85% for 10 min | Warning |
+| GC Overhead | \> 10% for 5 min | Warning |
+| DB Pool Utilization | \> 85% for 5 min | Warning |
+| Available DB Connections | 0 sustained | Critical |
+| Cluster Size | Below expected | Critical |
+
+These are example starting thresholds, not universal limits. Actual production thresholds should be established using baseline traffic, SLOs and load testing.
+
+---
+
+# STEP 15 – Important Technical Corrections for Your Metrics
+
+Neenga share panna PromQL queries useful. But production implementation-ku munnaadi indha points verify pannunga.
+
+### 1\. HTTP Histogram
+
+`http_server_requests_seconds_bucket` metric available aaganumna HTTP histograms enabled-ah irukkanum.
+
+Keycloak configuration:
+
+bash
+
+```bash
+KC_METRICS_ENABLED=true
+KC_HTTP_METRICS_HISTOGRAMS_ENABLED=true
+```
+
+Histogram enable pannala-na P95 query work aagadhu.
+
+Keycloak documentation-padi histogram collection monitoring overhead increase pannalaam.  Keycloak+1
+
+### 2\. JVM Memory Maximum
+
+Neenga share panna:
+
+promql
+
+```promql
+jvm_memory_max_bytes
+```
+
+Indha exact metric unga Keycloak version-la export aagudha verify pannunga.
+
+Some Keycloak configurations-la `base_memory_maxHeap_bytes` pondra metric available-ah irukkum. `jvm_memory_used_bytes` and maximum heap metrics same scope-la compare pannanum.  Keycloak+1
+
+### 3\. Database Pool
+
+Indha metrics particularly important:
+
+text
+
+```text
+agroal_active_count
+agroal_available_count
+agroal_awaiting_count
+```
+
+`awaiting_count`-aiyum dashboard-la add pannunga.
+
+Because available connections zero aaguradhukku munnaadiye requests connection-kaga wait panna aarambichirukkalam.  docs.redhat.com
+
+### 4\. GC Overhead
+
+`jvm_gc_overhead` exporter expose pannudha verify pannunga. Adhoda exact definition and unit check pannunga.
+
+### 5\. Cluster and Cache
+
+Vendor-specific metric names-ai blindly use panna vendam.
+
+Actual `/metrics` output-la available metric names, labels and HELP descriptions verify pannunga.
+
+Official documentation:
+
+- [Keycloak Metrics Configuration](<https://www.keycloak.org/server/configuration-metrics?utm_source=chatgpt.com>)
+- [Keycloak HTTP Metrics](<https://www.keycloak.org/observability/metrics-for-troubleshooting-http?utm_source=chatgpt.com>)
+- [Keycloak JVM Metrics](<https://www.keycloak.org/observability/metrics-for-troubleshooting-jvm?utm_source=chatgpt.com>)
+- [Keycloak Troubleshooting Metrics](<https://www.keycloak.org/observability/metrics-for-troubleshooting?utm_source=chatgpt.com>)
+
+---
+
+# STEP 16 – Final KT Summary
+
+Indha table save pannikonga. Production monitoring-ku useful.
+
+| Metric | Simple meaning | Problem identify panna |
+| --- | --- | --- |
+| `up` | Service accessible-ah? | Outage |
+| HTTP Request Count | Evlo requests varudhu? | Traffic drop/spike |
+| HTTP Latency | Request slow-ah? | Performance issue |
+| HTTP 5xx | Server errors evlo? | Application failure |
+| JVM Memory | Heap evlo use aagudhu? | Memory pressure |
+| GC Pause | GC nala evlo pause? | Latency degradation |
+| GC Overhead | GC-ku evlo resources? | Excessive GC |
+| Agroal Active | DB connections use aagudha? | Pool saturation |
+| Agroal Available | Free DB connections evlo? | Connection exhaustion |
+| Cluster Size | Nodes evlo irukku? | Node failure |
+| Cache Metrics | Cache performance epdi? | Cache degradation |
+
+## My recommendation: Keycloak Grafana Dashboard Layout
+
+Production dashboard-ai 5 sections-ah divide pannunga.
+
+**Dashboard 1 – Availability & Traffic**
+
+- Keycloak Up/Down
+- HTTP Request Rate
+- HTTP 5xx Rate
+- Active Requests
+
+**Dashboard 2 – Performance**
+
+- P50 Latency
+- P95 Latency
+- P99 Latency
+- Request Throughput
+
+**Dashboard 3 – JVM & GC**
+
+- Heap Used %
+- Heap Committed
+- GC Pause Duration
+- GC Pause Count
+- GC Overhead
+- CPU Usage
+
+**Dashboard 4 – Database**
+
+- Active Connections
+- Available Connections
+- Awaiting Connections
+- Connection Pool Utilization
+
+**Dashboard 5 – Cluster & Cache**
+
+- Cluster Size
+- Cache Hits
+- Cache Misses
+- Cache Evictions
+
+---
+
+### Final concept – Idha remember pannunga\!
+
+Oru customer namma Cloud Management Platform-la login panna mudiyala-nu complaint panrar.
+
+Namma monitoring engineer-ah:
+
+1. `up` check panni service running-ah paapom.
+2. HTTP request count check panni traffic varudha paapom.
+3. P95 check panni request slow-ah paapom.
+4. JVM heap and GC check panni memory problem-ah paapom.
+5. Agroal check panni database connection problem-ah paapom.
+6. Cluster size check panni node failure-ah paapom.
+7. Cache metrics check panni cache degradation-ah paapom.
+
+**Idhudhaan Metrics Monitoring-oda real purpose: Problem nadandha apram mattum identify pannuradhu illa; problem varradhukku munnaadiye warning identify pannuradhu.**
+
+Next KT-ku oru important concept: **Metric vs Counter vs Gauge vs Histogram vs Summary**. Idha understand pannita PromQL queries epdi work aagudhu, `rate()`, `increase()`, `sum()`, `histogram_quantile()` ethukku use panrom-ngradhu romba clear-ah puriyum.
